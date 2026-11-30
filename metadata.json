@@ -1,0 +1,6 @@
+{
+  "name": "منجز",
+  "description": "مساعد شخصي ووكيل تنفيذي ذكي لإدارة وإنجاز المهام اليومية بالذكاء الاصطناعي",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
