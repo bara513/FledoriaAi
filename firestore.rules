@@ -1,0 +1,171 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTask(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 200 &&
+             data.details is string &&
+             data.details.size() <= 1000 &&
+             data.category in ['URGENT', 'DELEGATABLE', 'DEFERRED', 'NORMAL'] &&
+             data.energyRequired in ['HIGH', 'MEDIUM', 'LOW'] &&
+             data.estimatedMinutes is int &&
+             data.estimatedMinutes >= 1 &&
+             data.estimatedMinutes <= 480 &&
+             data.firstStep is string &&
+             data.firstStep.size() <= 400 &&
+             data.status in ['PENDING', 'IN_PROGRESS', 'COMPLETED', 'DEFERRED'] &&
+             data.agentSteps is list &&
+             data.agentSteps.size() <= 20 &&
+             (data.agentSteps.size() == 0 || data.agentSteps[0] is string) &&
+             data.agentDraft is string &&
+             data.agentDraft.size() <= 8000 &&
+             data.agentDraftType is string &&
+             data.agentDraftType.size() <= 60 &&
+             (!('actionChannel' in data) || data.actionChannel in ['GENERAL', 'EMAIL', 'MESSAGE', 'CALENDAR', 'DEVICE_CONTROL']) &&
+             (!('recipient' in data) || (data.recipient is string && data.recipient.size() <= 200)) &&
+             (!('subject' in data) || (data.subject is string && data.subject.size() <= 200)) &&
+             (!('deviceActionType' in data) || (data.deviceActionType is string && data.deviceActionType.size() <= 60)) &&
+             (!('deviceActionParam' in data) || (data.deviceActionParam is string && data.deviceActionParam.size() <= 200)) &&
+             data.scheduleOrder is int &&
+             data.scheduleOrder >= 0 &&
+             data.scheduleOrder <= 100000 &&
+             (!('completedAt' in data) || data.completedAt == null || (data.completedAt is timestamp && data.completedAt <= request.time));
+    }
+
+    function isValidActivityLog(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.actor in ['USER', 'AGENT'] &&
+             data.actionType in [
+               'TASK_COMPLETED',
+               'BRAIN_DUMP_PARSED',
+               'AGENT_EXECUTED',
+               'SMART_RESCHEDULED',
+               'ASSISTANT_ADVICE'
+             ] &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 200 &&
+             data.summary is string &&
+             data.summary.size() <= 1000;
+    }
+
+    function isValidAssistantMessage(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.role in ['USER', 'ASSISTANT'] &&
+             data.text is string &&
+             data.text.size() >= 1 &&
+             data.text.size() <= 8000;
+    }
+
+    match /users/{userId}/tasks/{taskId} {
+      allow get: if isOwner(userId) && isValidId(taskId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(taskId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'details', 'category', 'energyRequired',
+                         'estimatedMinutes', 'firstStep', 'status', 'agentSteps',
+                         'agentDraft', 'agentDraftType', 'scheduleOrder',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'details', 'category', 'energyRequired',
+                         'estimatedMinutes', 'firstStep', 'status', 'agentSteps',
+                         'agentDraft', 'agentDraftType', 'actionChannel', 'recipient',
+                         'subject', 'deviceActionType', 'deviceActionParam',
+                         'scheduleOrder', 'createdAt', 'updatedAt', 'completedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidTask(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(taskId) &&
+                       isValidTask(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'details', 'category', 'energyRequired',
+                         'estimatedMinutes', 'firstStep', 'status', 'agentSteps',
+                         'agentDraft', 'agentDraftType', 'actionChannel', 'recipient',
+                         'subject', 'deviceActionType', 'deviceActionParam',
+                         'scheduleOrder', 'updatedAt', 'completedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(taskId);
+    }
+
+    match /users/{userId}/activity_logs/{logId} {
+      allow get: if isOwner(userId) && isValidId(logId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(logId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'actor', 'actionType', 'title', 'summary', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'actor', 'actionType', 'title', 'summary', 'createdAt']) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       isValidActivityLog(incoming());
+
+      allow update: if false;
+      allow delete: if isOwner(userId) && isValidId(logId);
+    }
+
+    match /users/{userId}/assistant_messages/{messageId} {
+      allow get: if isOwner(userId) && isValidId(messageId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(messageId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'role', 'text', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'role', 'text', 'createdAt']) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       isValidAssistantMessage(incoming());
+
+      allow update: if false;
+      allow delete: if isOwner(userId) && isValidId(messageId);
+    }
+  }
+}
